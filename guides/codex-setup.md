@@ -35,14 +35,14 @@ On Linux and WSL with Bash, the hook recognizes literal standalone `ls`, `find`,
 
 On native Windows, Codex supplies PowerShell text through its `Bash` hook event. The hook rewrites only these literal standalone forms:
 
-| PowerShell command | Spekta operation |
-| --- | --- |
-| `Get-ChildItem -LiteralPath <directory> -Name` | `spekta ls` |
-| `Get-ChildItem -LiteralPath <root> -Recurse`, optionally with `-File` or `-Directory` | `spekta find` |
-| `Get-Content -LiteralPath <file>` | `spekta read` |
-| `Get-Content -LiteralPath <file> -TotalCount N` with a positive decimal `N` | `spekta read` for the first N lines |
-| `rg.exe <supported search arguments>` | `spekta rg` |
-| `git.exe <supported Git arguments>` | `spekta git` |
+| PowerShell command                                                                    | Spekta operation                    |
+| ------------------------------------------------------------------------------------- | ----------------------------------- |
+| `Get-ChildItem -LiteralPath <directory> -Name`                                        | `spekta ls`                         |
+| `Get-ChildItem -LiteralPath <root> -Recurse`, optionally with `-File` or `-Directory` | `spekta find`                       |
+| `Get-Content -LiteralPath <file>`                                                     | `spekta read`                       |
+| `Get-Content -LiteralPath <file> -TotalCount N` with a positive decimal `N`           | `spekta read` for the first N lines |
+| `rg.exe <supported search arguments>`                                                 | `spekta rg`                         |
+| `git.exe <supported Git arguments>`                                                   | `spekta git`                        |
 
 Windows aliases such as `ls`, `dir`, `cat`, and `type`, explicit RTK commands, and `find.exe` pass through unchanged. Unsupported switches or Git/search grammar, pipelines, expressions, redirections, expansion, splatting, and compound commands pass through unchanged. Arguments must be literal; supported forms preserve spaces and the original slash style. Spekta applies workspace and eligible-file restrictions and its complete-response budget. If it rejects a request or exceeds that budget, do not retry the native command through another route. For Linux/WSL recovery guidance, see [Agent command and recovery reference](agent-reference.md).
 
@@ -54,7 +54,7 @@ Use native Windows x64 with Node.js 22 or newer and PowerShell 5.1 or CMD. Insta
 
 Workspace-relative paths may use `/` or `\` separators. Directory listing rejects absolute paths. Discovery rejects Windows drive-absolute and UNC roots. Read, search, and ignore-check accept contained absolute paths and deny paths outside the workspace. Git path arguments after `--` are relative-only, and write/replace paths are relative-only and must remain inside the workspace.
 
-Windows structural read overview remains unavailable because the native Tree-sitter artifact cannot be loaded; diagnostics report raw counts without fabricated compaction results. Windows ARM64 is outside the supported target and has not been verified. The supported Windows hook forms and boundaries are listed in [Supported hook requests](#supported-hook-requests).
+Native Windows x64 supports explicit structural read overviews and diagnostic compaction. This was verified on Windows 10 Pro 22H2 x64 with Node.js v24.16.0, `@xberg-io/tree-sitter-language-pack` 1.27.4, and the wrapper-local `ts-pack-core-node.win32-x64-msvc.node` artifact. First parser use downloads grammars to the writable per-user cache at `%LOCALAPPDATA%\tree-sitter-language-pack\v1.27.4\libs` and needs network access; cached grammars support offline use. If parser analysis is unavailable, diagnostics report raw counts without compacted counts. Windows ARM64 remains outside the supported target. The supported Windows hook forms and boundaries are listed in [Supported hook requests](#supported-hook-requests).
 
 The hook reads one event up to 64 KiB and has a two-second stdin deadline. A rewrite asks Codex to run the transformed command; the hook itself never executes the pending command. Codex still applies its usual approval and sandbox handling, and Spekta performs its filesystem policy checks during execution.
 
