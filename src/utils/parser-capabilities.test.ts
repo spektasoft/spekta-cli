@@ -13,8 +13,10 @@ describe("Windows parser-backed capabilities", () => {
     expect(isStructuralOverviewUnavailable("darwin", "arm64")).toBe(false);
   });
 
-  it("keeps diagnostic compaction unavailable across Windows architectures", () => {
-    expect(isDiagnosticCompactionUnavailable("win32")).toBe(true);
+  it("supports diagnostic compaction on Windows x64 only", () => {
+    expect(isDiagnosticCompactionUnavailable("win32", "x64")).toBe(false);
+    expect(isDiagnosticCompactionUnavailable("win32", "arm64")).toBe(true);
+    expect(isDiagnosticCompactionUnavailable("win32", "ia32")).toBe(true);
     expect(isDiagnosticCompactionUnavailable("linux")).toBe(false);
     expect(isDiagnosticCompactionUnavailable("darwin")).toBe(false);
   });

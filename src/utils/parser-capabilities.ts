@@ -10,6 +10,7 @@ export function isStructuralOverviewUnavailable(
 
 export function isDiagnosticCompactionUnavailable(
   platform: NodeJS.Platform = process.platform,
+  arch: string = process.arch,
 ): boolean {
-  return platform === "win32";
+  return platform === "win32" && arch !== "x64";
 }

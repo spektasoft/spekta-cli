@@ -63,6 +63,7 @@ describe("analyzeFile", () => {
       "large.ts",
       "A".repeat(2500),
       1,
+      { failurePolicy: "diagnostic" },
     );
     expect(result.rawTokens).toBe(2500);
     expect(result.finalTokens).toBe(50);
@@ -71,21 +72,54 @@ describe("analyzeFile", () => {
     expect(result.exceedsLimit).toBe(false);
   });
 
-  it("keeps Windows diagnostics raw-only when compaction would be required", async () => {
+  it("keeps unsupported Windows architectures raw-only when compaction is required", async () => {
     mockGetFileLines.mockResolvedValue({
       lines: ["large source"],
       total: 1,
     });
     mockGetTokenCount.mockReturnValue(2500);
 
-    const result = await analyzeFile("large.ts", undefined, "win32");
+    const result = await analyzeFile("large.ts", undefined, "win32", "arm64");
 
     expect(result.rawTokens).toBe(2500);
     expect(result).not.toHaveProperty("finalTokens");
     expect(result).not.toHaveProperty("exceedsLimit");
     expect(result).not.toHaveProperty("excessTokens");
-    expect(result.compactionWarning).toMatch(/unavailable on Windows/i);
+    expect(result.compactionWarning).toMatch(/analysis is unavailable/i);
     expect(mockCompactFile).not.toHaveBeenCalled();
+  });
+
+  it("attempts compaction on Windows x64 when the threshold is exceeded", async () => {
+    mockGetFileLines.mockResolvedValue({ lines: ["large source"], total: 1 });
+    mockCompactFile.mockReturnValue({
+      content: "large source",
+      isCompacted: false,
+    });
+    mockGetTokenCount.mockReturnValue(501);
+
+    const result = await analyzeFile("large.ts", undefined, "win32", "x64");
+
+    expect(mockCompactFile).toHaveBeenCalledWith(
+      "large.ts",
+      "large source",
+      1,
+      {
+        failurePolicy: "diagnostic",
+      },
+    );
+    expect(result.finalTokens).toBe(501);
+  });
+
+  it("skips compaction exactly at the compact threshold", async () => {
+    mockGetCompactThreshold.mockReturnValue(500);
+    mockGetFileLines.mockResolvedValue({ lines: ["at threshold"], total: 1 });
+    mockGetTokenCount.mockReturnValue(500);
+
+    const result = await analyzeFile("threshold.ts", undefined, "linux");
+
+    expect(mockCompactFile).not.toHaveBeenCalled();
+    expect(result.rawTokens).toBe(500);
+    expect(result.finalTokens).toBe(500);
   });
 
   it("is healthy when compaction brings a raw-over-limit file back under the limit", async () => {
@@ -143,6 +177,63 @@ describe("analyzeFile", () => {
       'Compaction skipped: "php" support is not yet verified for structural compaction.',
     );
     expect(result.exceedsLimit).toBe(false);
+  });
+
+  it("counts unchanged content at the read limit as healthy", async () => {
+    mockGetReadTokenLimit.mockReturnValue(600);
+    mockGetCompactThreshold.mockReturnValue(500);
+    const content = "D".repeat(700);
+    mockGetFileLines.mockResolvedValue({ lines: [content], total: 1 });
+    mockCompactFile.mockReturnValue({ content, isCompacted: false });
+    mockGetTokenCount.mockReturnValue(600);
+
+    const result = await analyzeFile(
+      "valid-no-compaction.ts",
+      undefined,
+      "linux",
+    );
+
+    expect(result.finalTokens).toBe(600);
+    expect(result.exceedsLimit).toBe(false);
+    expect(result.excessTokens).toBe(0);
+    expect(result.compactionWarning).toBeUndefined();
+  });
+
+  it("returns raw-only analysis when diagnostic compaction fails", async () => {
+    mockGetFileLines.mockResolvedValue({ lines: ["large source"], total: 1 });
+    mockGetTokenCount.mockReturnValue(700);
+    mockCompactFile.mockImplementation(() => {
+      throw new Error("native loader details must stay private");
+    });
+
+    const result = await analyzeFile("large.ts", undefined, "linux");
+
+    expect(result).toMatchObject({
+      content: "large source",
+      rawTokens: 700,
+      isCompacted: false,
+      compactionWarning:
+        "Compaction analysis is unavailable; only raw token counts are reported.",
+    });
+    expect(result).not.toHaveProperty("finalTokens");
+    expect(result).not.toHaveProperty("exceedsLimit");
+    expect(result).not.toHaveProperty("excessTokens");
+    expect(result.compactionWarning).not.toContain("native loader details");
+  });
+
+  it("preserves unchanged unknown-extension output without a warning", async () => {
+    mockGetFileLines.mockResolvedValue({ lines: ["large source"], total: 1 });
+    mockCompactFile.mockReturnValue({
+      content: "large source",
+      isCompacted: false,
+    });
+    mockGetTokenCount.mockReturnValue(700);
+
+    const result = await analyzeFile("large.unknown", undefined, "linux");
+
+    expect(result.content).toBe("large source");
+    expect(result.finalTokens).toBe(700);
+    expect(result.compactionWarning).toBeUndefined();
   });
 
   it("analyzes an empty file successfully", async () => {

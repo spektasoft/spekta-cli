@@ -8,6 +8,15 @@ const require = createRequire(import.meta.url);
 let pack: TreeSitterPackModule | undefined;
 type Parser = ReturnType<TreeSitterPackModule["getParser"]>;
 
+export class UnsupportedFileExtensionError extends Error {
+  constructor(filePath: string) {
+    super(
+      `Tree-sitter compaction failed: unsupported file extension for "${filePath}"`,
+    );
+    this.name = "UnsupportedFileExtensionError";
+  }
+}
+
 function getTreeSitterPack(): TreeSitterPackModule {
   if (isStructuralOverviewUnavailable()) {
     throw new Error("Structural overview requires Windows x64.");
@@ -65,9 +74,7 @@ export function resolveLanguage(filePath: string): string {
   const parserPack = getTreeSitterPack();
   const detected = parserPack.detectLanguage(filePath);
   if (!detected || !parserPack.hasLanguage(detected)) {
-    throw new Error(
-      `Tree-sitter compaction failed: unsupported file extension for "${filePath}"`,
-    );
+    throw new UnsupportedFileExtensionError(filePath);
   }
   return detected;
 }
