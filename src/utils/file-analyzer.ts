@@ -3,7 +3,7 @@ import { compactFile } from "./compactor";
 import { getFileLines, getTokenCount } from "./read-utils";
 import { validatePathAccess, validateReadPathAccess } from "./security";
 import type { ResolvedWorkspace } from "./workspace";
-import { isStructuralOverviewUnavailable } from "./parser-capabilities";
+import { isDiagnosticCompactionUnavailable } from "./parser-capabilities";
 
 export interface FileAnalysis {
   path: string;
@@ -41,7 +41,7 @@ export async function analyzeFile(
   const compactThreshold = getCompactThreshold();
 
   if (rawTokens > compactThreshold) {
-    if (isStructuralOverviewUnavailable(platform)) {
+    if (isDiagnosticCompactionUnavailable(platform)) {
       compactionWarning =
         "Compaction analysis is unavailable on Windows; only raw token counts are reported.";
     } else {
@@ -56,7 +56,7 @@ export async function analyzeFile(
   }
 
   const analysisUnavailable =
-    rawTokens > compactThreshold && isStructuralOverviewUnavailable(platform);
+    rawTokens > compactThreshold && isDiagnosticCompactionUnavailable(platform);
   const finalTokens = analysisUnavailable
     ? undefined
     : getTokenCount(finalContent);
