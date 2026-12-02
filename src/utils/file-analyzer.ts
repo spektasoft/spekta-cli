@@ -3,7 +3,7 @@ import { compactFile } from "./compactor";
 import { getFileLines, getTokenCount } from "./read-utils";
 import { validatePathAccess, validateReadPathAccess } from "./security";
 import type { ResolvedWorkspace } from "./workspace";
-import { isStructuralOverviewUnavailable } from "./parser-capabilities";
+import { isDiagnosticCompactionUnavailable } from "./parser-capabilities";
 
 export interface FileAnalysis {
   path: string;
@@ -21,6 +21,7 @@ export async function analyzeFile(
   filePath: string,
   workspace?: ResolvedWorkspace,
   platform: NodeJS.Platform = process.platform,
+  arch: string = process.arch,
 ): Promise<FileAnalysis> {
   let readPath = filePath;
   if (workspace) {
@@ -41,28 +42,45 @@ export async function analyzeFile(
   const compactThreshold = getCompactThreshold();
 
   if (rawTokens > compactThreshold) {
-    if (isStructuralOverviewUnavailable(platform)) {
-      compactionWarning =
-        "Compaction analysis is unavailable on Windows; only raw token counts are reported.";
+    if (isDiagnosticCompactionUnavailable(platform, arch)) {
+      return {
+        path: filePath,
+        content,
+        totalLines: total,
+        rawTokens,
+        isCompacted: false,
+        compactionWarning:
+          "Compaction analysis is unavailable; only raw token counts are reported.",
+      };
     } else {
-      const result = compactFile(filePath, content, 1);
-      if (result.isCompacted) {
-        finalContent = result.content;
-        isCompacted = true;
-      } else if (result.warning) {
-        compactionWarning = result.warning;
+      try {
+        const result = compactFile(filePath, content, 1, {
+          failurePolicy: "diagnostic",
+        });
+        if (result.isCompacted) {
+          finalContent = result.content;
+          isCompacted = true;
+        } else if (result.warning) {
+          compactionWarning = result.warning;
+        }
+      } catch {
+        compactionWarning =
+          "Compaction analysis is unavailable; only raw token counts are reported.";
+        return {
+          path: filePath,
+          content,
+          totalLines: total,
+          rawTokens,
+          isCompacted: false,
+          compactionWarning,
+        };
       }
     }
   }
 
-  const analysisUnavailable =
-    rawTokens > compactThreshold && isStructuralOverviewUnavailable(platform);
-  const finalTokens = analysisUnavailable
-    ? undefined
-    : getTokenCount(finalContent);
+  const finalTokens = getTokenCount(finalContent);
   const readTokenLimit = getReadTokenLimit();
-  const exceedsLimit =
-    finalTokens === undefined ? undefined : finalTokens > readTokenLimit;
+  const exceedsLimit = finalTokens > readTokenLimit;
 
   return {
     path: filePath,
@@ -70,13 +88,9 @@ export async function analyzeFile(
     totalLines: total,
     rawTokens,
     isCompacted,
-    ...(finalTokens === undefined
-      ? {}
-      : {
-          finalTokens,
-          exceedsLimit,
-          excessTokens: exceedsLimit ? finalTokens - readTokenLimit : 0,
-        }),
+    finalTokens,
+    exceedsLimit,
+    excessTokens: exceedsLimit ? finalTokens - readTokenLimit : 0,
     ...(compactionWarning === undefined ? {} : { compactionWarning }),
   };
 }

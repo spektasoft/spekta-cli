@@ -64,7 +64,9 @@ async function invoke(
 }
 const source =
   "export function answer() {\n  const omittedEvidence = 41;\n  return omittedEvidence + 1;\n}\n";
-describe.skipIf(process.platform === "win32").each(["cli", "mcp"] as const)(
+const windowsOverviewUnsupported =
+  process.platform === "win32" && process.arch !== "x64";
+describe.skipIf(windowsOverviewUnsupported).each(["cli", "mcp"] as const)(
   "explicit structural overview over %s",
   (transport) => {
     it.each(["0", "999999"])(
@@ -136,6 +138,52 @@ describe.skipIf(process.platform === "win32").each(["cli", "mcp"] as const)(
       expect(result.text).toContain("Next range: plain.txt[");
       expect(getTokenCount(result.rendered)).toBeLessThanOrEqual(2000);
     });
+    it("returns structural overviews for both files and original bodies for ordinary batches", async () => {
+      await fs.writeFile(path.join(fixture.root, "answer.ts"), source);
+      await fs.writeFile(path.join(fixture.root, "second.ts"), source);
+
+      const overview = await invoke(transport, ["answer.ts", "second.ts"]);
+      expect(overview.text.match(/\[STRUCTURAL OVERVIEW\]/g)).toHaveLength(2);
+      expect(overview.text.match(/\[lines 2-3 collapsed\]/g)).toHaveLength(2);
+      expect(overview.text).toContain("omitted source evidence");
+      expect(overview.text).not.toContain("const omittedEvidence");
+      expect(getTokenCount(overview.rendered)).toBeLessThanOrEqual(2000);
+
+      const ordinarySingle = await invoke(transport, ["answer.ts"], false);
+      expect(ordinarySingle.text).toContain("const omittedEvidence = 41;");
+      const ordinaryBatch = await invoke(
+        transport,
+        ["answer.ts", "second.ts"],
+        false,
+      );
+      expect(ordinaryBatch.text).toContain("Operand 1: returned");
+      expect(ordinaryBatch.text).toContain("Operand 2: returned");
+      expect(
+        ordinaryBatch.text.match(/const omittedEvidence = 41;/g),
+      ).toHaveLength(2);
+    });
+    it.each([
+      ["unknown.mystery", "plain evidence"],
+      ["legacy.rs", "fn legacy() {"],
+    ])("keeps original content for fallback file %s", async (file, marker) => {
+      const lines = [
+        marker,
+        ...Array.from({ length: 99 }, (_, i) => `original line ${i + 1}`),
+      ];
+      await fs.writeFile(path.join(fixture.root, file), lines.join("\n"));
+      const result = await invoke(transport, [file], true, 320);
+      expect(result.text).toContain("ORIGINAL CONTENT FALLBACK");
+      expect(result.text).toContain("No structural overview was available");
+      expect(result.text).toContain("Next range:");
+      const extension = file.split(".").pop();
+      const body = result.text
+        .split(`\`\`\`${extension}\n`)[1]
+        .split("\n```")[0]
+        .split("\n");
+      expect(body).toEqual(lines.slice(0, body.length));
+      expect(body[0]).toBe(marker);
+      expect(getTokenCount(result.rendered)).toBeLessThanOrEqual(320);
+    });
     it.each(["answer.ts[]", "answer.ts[1,$]", "answer.ts[2,3]"])(
       "rejects explicit range %s before retrieval",
       async (operand) => {
@@ -201,17 +249,19 @@ describe.skipIf(process.platform === "win32").each(["cli", "mcp"] as const)(
     });
   },
 );
-describe.skipIf(process.platform !== "win32").each(["cli", "mcp"] as const)(
-  "Windows structural overview boundary over %s",
+describe
+  .skipIf(process.platform !== "win32" || process.arch === "x64")
+  .each(["cli", "mcp"] as const)(
+  "unsupported Windows architecture overview boundary over %s",
   (transport) => {
-    it("rejects CLI/MCP batch overviews explicitly and preserves ordinary reads", async () => {
+    it("rejects structural overviews and preserves ordinary reads", async () => {
       await fs.writeFile(path.join(fixture.root, "answer.ts"), source);
       await fs.writeFile(path.join(fixture.root, "second.ts"), source);
 
       const overview = await invoke(transport, ["answer.ts", "second.ts"]);
       expect(overview.text).toContain("unsupported_operation");
       expect(overview.text).toContain(
-        "Structural overview is unavailable on Windows",
+        "Structural overview requires Windows x64",
       );
       expect(overview.failed).toBe(true);
       if (transport === "cli") expect(process.exitCode).toBe(1);
@@ -270,96 +320,108 @@ it("advertises overview grammar and a boolean MCP parameter", () => {
     schema.safeParse({ paths: ["answer.ts"], overview: "true" }).success,
   ).toBe(false);
 });
-it.skipIf(process.platform === "win32")(
+it.skipIf(windowsOverviewUnsupported)(
   "bounds saved overview and fallback output, including the save notice",
   async () => {
-  const previousNoEditor = process.env.SPEKTA_NO_EDITOR;
-  process.env.SPEKTA_NO_EDITOR = "1";
-  await fs.writeFile(path.join(fixture.root, "answer.ts"), source);
-  await fs.writeFile(path.join(fixture.root, "plain.txt"), "plain fallback\n");
-  for (const [file, overview] of [
-    ["answer.ts", true],
-    ["plain.txt", true],
-  ] as const) {
-    let output = "";
-    const spy = vi
-      .spyOn(process.stdout, "write")
-      .mockImplementation((chunk) => {
-        output += String(chunk);
-        return true;
-      });
-    await dispatchCommand("read", [
-      file,
-      ...(overview ? ["--overview"] : []),
-      "--save",
-      "--allowance",
-      "2000",
-    ]);
-    spy.mockRestore();
-    const match = output.match(/Output saved to: (.+)\n$/);
-    expect(match).toBeTruthy();
-    const saved = await fs.readFile(match![1], "utf8");
-    expect(output).toBe(`${saved}Output saved to: ${match![1]}\n`);
-    expect(getTokenCount(output)).toBeLessThanOrEqual(2000);
-    await fs.remove(match![1]);
-  }
-  if (previousNoEditor === undefined) delete process.env.SPEKTA_NO_EDITOR;
-  else process.env.SPEKTA_NO_EDITOR = previousNoEditor;
+    const previousNoEditor = process.env.SPEKTA_NO_EDITOR;
+    process.env.SPEKTA_NO_EDITOR = "1";
+    await fs.writeFile(path.join(fixture.root, "answer.ts"), source);
+    await fs.writeFile(
+      path.join(fixture.root, "plain.txt"),
+      "plain fallback\n",
+    );
+    for (const [file, overview] of [
+      ["answer.ts", true],
+      ["plain.txt", true],
+    ] as const) {
+      process.exitCode = undefined;
+      let output = "";
+      const spy = vi
+        .spyOn(process.stdout, "write")
+        .mockImplementation((chunk) => {
+          output += String(chunk);
+          return true;
+        });
+      await dispatchCommand("read", [
+        file,
+        ...(overview ? ["--overview"] : []),
+        "--save",
+        "--allowance",
+        "2000",
+      ]);
+      spy.mockRestore();
+      expect(process.exitCode).toBeUndefined();
+      const match = output.match(/Output saved to: (.+)\n$/);
+      expect(match).toBeTruthy();
+      const saved = await fs.readFile(match![1], "utf8");
+      expect(saved).toContain(
+        file === "answer.ts"
+          ? "[STRUCTURAL OVERVIEW]"
+          : "[ORIGINAL CONTENT FALLBACK]",
+      );
+      expect(output).toBe(`${saved}Output saved to: ${match![1]}\n`);
+      expect(getTokenCount(output)).toBeLessThanOrEqual(2000);
+      await fs.remove(match![1]);
+    }
+    if (previousNoEditor === undefined) delete process.env.SPEKTA_NO_EDITOR;
+    else process.env.SPEKTA_NO_EDITOR = previousNoEditor;
   },
 );
-it.skipIf(process.platform === "win32")(
-  "continues fallback content with the original version marker",
+it.skipIf(windowsOverviewUnsupported).each(["unknown.mystery", "legacy.rs"])(
+  "continues fallback content for %s with the original version marker",
+  async (file) => {
+    const lines = [
+      "first original line",
+      ...Array.from({ length: 99 }, (_, i) => `continuation line ${i + 1}`),
+    ];
+    await fs.writeFile(path.join(fixture.root, file), lines.join("\n"));
+    const handler = createToolRegistry({ root: fixture.root }).spekta_read
+      .handler;
+    const first = await handler(
+      { paths: [file], overview: true, allowance: 320 },
+      undefined,
+      "overview",
+    );
+    expect(first.content[0].text).toContain("ORIGINAL CONTENT FALLBACK");
+    const escapedFile = file.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    const next = first.content[0].text.match(
+      new RegExp(`Next range: (${escapedFile}\\[\\d+,\\d+\\])`),
+    );
+    const version = first.content[0].text.match(/\[Version: ([^\]]+)\]/)?.[1];
+    expect(next).toBeTruthy();
+    expect(version).toBeTruthy();
+    const continued = await handler(
+      { paths: [next![1]], expectedVersion: version, allowance: 320 },
+      undefined,
+      "overview",
+    );
+    const start = Number(next![1].match(/\[(\d+),/)?.[1]);
+    const extension = file.split(".").pop();
+    const body = continued.content[0].text
+      .split(`\`\`\`${extension}\n`)[1]
+      .split("\n```")[0]
+      .split("\n");
+    expect(body).toEqual(lines.slice(start - 1, start - 1 + body.length));
+  },
+);
+it.skipIf(windowsOverviewUnsupported)(
+  "admits overview metadata before reading file content",
   async () => {
-  const lines = Array.from(
-    { length: 100 },
-    (_, i) => `continuation line ${i + 1}`,
-  );
-  await fs.writeFile(path.join(fixture.root, "plain.txt"), lines.join("\n"));
-  const handler = createToolRegistry({ root: fixture.root }).spekta_read
-    .handler;
-  const first = await handler(
-    { paths: ["plain.txt"], overview: true, allowance: 320 },
-    undefined,
-    "overview",
-  );
-  const next = first.content[0].text.match(
-    /Next range: (plain\.txt\[\d+,\d+\])/,
-  );
-  const version = first.content[0].text.match(/\[Version: ([^\]]+)\]/)?.[1];
-  expect(next).toBeTruthy();
-  expect(version).toBeTruthy();
-  const continued = await handler(
-    { paths: [next![1]], expectedVersion: version, allowance: 320 },
-    undefined,
-    "overview",
-  );
-  const start = Number(next![1].match(/\[(\d+),/)?.[1]);
-  const body = continued.content[0].text
-    .split("```txt\n")[1]
-    .split("\n```")[0]
-    .split("\n");
-  expect(body).toEqual(lines.slice(start - 1, start - 1 + body.length));
+    for (const name of ["answer.ts", "second.ts", "third.ts"])
+      await fs.writeFile(path.join(fixture.root, name), source);
+    const readSpy = vi.spyOn(readUtils, "getVersionedFileLines");
+    const result = await createToolRegistry({
+      root: fixture.root,
+    }).spekta_read.handler(
+      {
+        paths: ["answer.ts", "second.ts", "third.ts"],
+        overview: true,
+        allowance: 200,
+      },
+      undefined,
+      "overview",
+    );
+    expect(result.content[0].text).toContain("output_limit_exceeded");
+    expect(readSpy).not.toHaveBeenCalled();
   },
 );
-it("admits overview metadata before reading file content", async () => {
-  for (const name of ["answer.ts", "second.ts", "third.ts"])
-    await fs.writeFile(path.join(fixture.root, name), source);
-  const readSpy = vi.spyOn(readUtils, "getVersionedFileLines");
-  const result = await createToolRegistry({
-    root: fixture.root,
-  }).spekta_read.handler(
-    {
-      paths: ["answer.ts", "second.ts", "third.ts"],
-      overview: true,
-      allowance: 200,
-    },
-    undefined,
-    "overview",
-  );
-  expect(result.content[0].text).toContain(
-    process.platform === "win32"
-      ? "unsupported_operation"
-      : "output_limit_exceeded",
-  );
-  expect(readSpy).not.toHaveBeenCalled();
-});

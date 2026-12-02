@@ -175,19 +175,27 @@ describe("generateDiagnosticReport", () => {
     );
   });
 
-  it("reports Windows compaction unavailability without compacted counts", () => {
+  it("reports completed compaction counts and raw-only incomplete analysis", () => {
     const report = generateDiagnosticReport(
       {
         target: ".",
-        scannedCount: 1,
+        scannedCount: 2,
         findings: [
+          {
+            path: "compacted.ts",
+            status: "Optimization opportunity",
+            rawTokens: 1500,
+            finalTokens: 900,
+            excessTokens: 0,
+            isCompacted: true,
+            action: "optimization recommended",
+          },
           {
             path: "large.ts",
             status: "Analysis incomplete",
             rawTokens: 1500,
             isCompacted: false,
-            compactionWarning:
-              "Compaction analysis is unavailable on Windows; only raw token counts are reported.",
+            compactionWarning: "Compaction analysis is unavailable.",
           },
         ],
         errors: [],
@@ -195,10 +203,20 @@ describe("generateDiagnosticReport", () => {
       policy,
     );
 
+    expect(report).toContain("Optimization opportunities: 1");
+    expect(report).toContain("Analysis incomplete: 1");
+    expect(report).toContain("### compacted.ts");
+    expect(report).toContain("- Status: Optimization opportunity");
+    expect(report).toContain("- Raw tokens: 1500");
+    expect(report).toContain("- Final tokens: 900");
+    expect(report).toContain("- Excess tokens: 0");
+    expect(report).toContain("- Compacted: true");
     expect(report).toContain("Raw tokens: 1500");
-    expect(report).toContain("Compaction analysis is unavailable on Windows");
-    expect(report).not.toContain("Final tokens:");
-    expect(report).not.toContain("Excess tokens:");
+    expect(report).toContain("Compaction analysis is unavailable.");
+    expect(report).toContain("### large.ts");
+    expect(report).toMatch(/### large\.ts[\s\S]*?Status: Analysis incomplete/);
+    expect(report).not.toMatch(/### large\.ts[\s\S]*?Final tokens:/);
+    expect(report).not.toMatch(/### large\.ts[\s\S]*?Excess tokens:/);
   });
 
   it("omits healthy findings and reports clean scan message", () => {

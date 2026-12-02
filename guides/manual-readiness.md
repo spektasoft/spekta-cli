@@ -1,6 +1,6 @@
 # Manual readiness check before push or merge (native Windows)
 
-This is a manual check for native Windows. It does not assume CI exists. WSL is a separate future workflow. Smoke checks do not replace the full suite.
+This is a manual check for native Windows. It does not assume CI exists. WSL regression checks are separate and do not replace native Windows checks. Smoke checks do not replace the full suite.
 
 ## 1. Record the candidate and environment
 
@@ -82,15 +82,20 @@ Previous measurements at one Windows candidate took 75.597–95.176 seconds for 
 
 The existing `npm.cmd run lint` invokes `eslint .` across the repository; its configuration applies rules to source TypeScript/TSX and excludes generated/build/dependency/config paths. The initial fast routine leaves whole-project lint out. `npm.cmd run build` runs Vite and writes generated build output; the initial routine leaves this standalone build out. There is no standalone typecheck/static-analysis script in `package.json`. These exclusions do not override project instructions to format and lint/static-check changed files when applicable. Do not use `npm.cmd run lint:fix` as a check; it can edit files. `npm.cmd run deploy` also refreshes the global CLI link and is not part of readiness.
 
-The human runs the full suite separately on the final pre-merge candidate. The proposed one-shot command is `npm.cmd test -- --run`, based on the package's `vitest` script and Vitest's `run` mode; this PowerShell command form was not validated in this session. Confirm it before using it. This procedure does not include a full-suite result. Native Windows configuration excludes eight parser-backed test files because Tree-sitter is unavailable:
+The human runs the full suite separately on the final pre-merge candidate. The proposed one-shot command is `npm.cmd test -- --run`, based on the package's `vitest` script and Vitest's `run` mode; this PowerShell command form was not validated in this session. Confirm it before using it. This procedure does not include a full-suite result. For candidates that change parser-backed source or tests, or change `vite.config.ts`, run the eight parser-backed suites below and confirm every file appears and executes parser assertions:
 
-- `src/utils/compactor.test.ts`
-- `src/utils/compactor/compactor.compatibility.test.ts`
-- `src/utils/compactor/engine.compactable-tier.test.ts`
-- `src/utils/compactor/engine.test.ts`
-- `src/utils/compactor/function-regions.test.ts`
-- `src/utils/compactor/index.test.ts`
-- `src/utils/compactor/parser.test.ts`
-- `src/utils/compactor/test-regions.test.ts`
+```powershell
+npx.cmd vitest run --pool=forks `
+  src/utils/compactor.test.ts `
+  src/utils/compactor/compactor.compatibility.test.ts `
+  src/utils/compactor/engine.compactable-tier.test.ts `
+  src/utils/compactor/engine.test.ts `
+  src/utils/compactor/function-regions.test.ts `
+  src/utils/compactor/index.test.ts `
+  src/utils/compactor/parser.test.ts `
+  src/utils/compactor/test-regions.test.ts
+```
 
-Record those exclusions with the Windows full-suite result. WSL coverage is separate; a Windows smoke or full-suite result does not stand in for it.
+For candidates that do not change parser-backed source/tests or `vite.config.ts`, do not run this additional selection; confirm all eight suites appear in the human full-suite report. The compactable tier must remain TypeScript, TSX, JavaScript, PHP, Kotlin, and Python, with at least one collapse region per language. Blade files map to PHP; other pack-supported languages outside this tier keep their parser fallback. A missing, empty, unexpectedly skipped, or excluded required suite makes the selected parser check incomplete. Linux/WSL runs use Linux Node and Linux-installed dependencies; the Windows-only startup test is inapplicable there. Windows ARM64 remains outside supported scope.
+
+WSL coverage is separate; a Windows smoke or full-suite result does not stand in for it.

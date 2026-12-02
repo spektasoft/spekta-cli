@@ -1,5 +1,6 @@
 import path from "path";
 import { createRequire } from "node:module";
+import { isStructuralOverviewUnavailable } from "../parser-capabilities";
 
 type TreeSitterPackModule =
   typeof import("@xberg-io/tree-sitter-language-pack");
@@ -7,16 +8,24 @@ const require = createRequire(import.meta.url);
 let pack: TreeSitterPackModule | undefined;
 type Parser = ReturnType<TreeSitterPackModule["getParser"]>;
 
+export class UnsupportedFileExtensionError extends Error {
+  constructor(filePath: string) {
+    super(
+      `Tree-sitter compaction failed: unsupported file extension for "${filePath}"`,
+    );
+    this.name = "UnsupportedFileExtensionError";
+  }
+}
+
 function getTreeSitterPack(): TreeSitterPackModule {
-  if (process.platform === "win32") {
-    throw new Error("Structural overview is unavailable on Windows.");
+  if (isStructuralOverviewUnavailable()) {
+    throw new Error("Structural overview requires Windows x64.");
   }
   if (!pack) {
-    const loaded = require(
-      "@xberg-io/tree-sitter-language-pack",
-    ) as Partial<TreeSitterPackModule> & {
-      default?: TreeSitterPackModule;
-    };
+    const loaded =
+      require("@xberg-io/tree-sitter-language-pack") as Partial<TreeSitterPackModule> & {
+        default?: TreeSitterPackModule;
+      };
     pack =
       typeof loaded.getParser === "function"
         ? (loaded as TreeSitterPackModule)
@@ -65,9 +74,7 @@ export function resolveLanguage(filePath: string): string {
   const parserPack = getTreeSitterPack();
   const detected = parserPack.detectLanguage(filePath);
   if (!detected || !parserPack.hasLanguage(detected)) {
-    throw new Error(
-      `Tree-sitter compaction failed: unsupported file extension for "${filePath}"`,
-    );
+    throw new UnsupportedFileExtensionError(filePath);
   }
   return detected;
 }

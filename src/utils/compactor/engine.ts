@@ -12,9 +12,14 @@ import { detectFunctionRegion } from "./function-regions";
 
 export { resolveLanguage };
 
+export interface ExtractCollapseRegionsOptions {
+  failurePolicy?: "fallback" | "diagnostic";
+}
+
 export function extractCollapseRegions(
   filePath: string,
   content: string,
+  options: ExtractCollapseRegionsOptions = {},
 ): CollapseRegion[] {
   const language = resolveLanguage(filePath);
   let parser: Parser;
@@ -52,6 +57,11 @@ export function extractCollapseRegions(
   }
 
   if (!tree) {
+    if (options.failurePolicy === "diagnostic") {
+      throw new Error(
+        `Tree-sitter compaction failed parsing "${filePath}": parser returned no syntax tree.`,
+      );
+    }
     return [];
   }
 

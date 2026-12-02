@@ -25,9 +25,9 @@ If PowerShell blocks the `npm.ps1` or `spekta.ps1` launcher, invoke `npm.cmd` or
 
 Native Windows support targets x64 with Node.js 22 or newer and PowerShell 5.1 or CMD. In PowerShell, invoke the Windows shims as `npm.cmd` and `spekta.cmd`; for example, install from this checkout with `npm.cmd install --package-lock=false`, deploy with `npm.cmd run deploy`, then check `spekta.cmd --help`. For Codex hook setup and supported PowerShell rewrite forms, see [Codex setup and compatibility](guides/codex-setup.md). Windows ARM64 is not supported by this release scope and remains unverified.
 
-The Windows Tree-sitter artifact cannot be loaded, so parser-backed features are isolated from normal CLI startup. Ordinary reads, batch reads, and search remain available. Structural read overview is unavailable on Windows. Diagnostics retain raw token counts and mark compaction analysis unavailable when a file exceeds the compaction threshold; they do not report fabricated compacted counts. Linux/WSL continues to use parser-backed behavior.
+Native Windows x64 supports ordinary reads, search, explicit structural read overviews, and diagnostic compaction. This was verified on Windows 10 Pro 22H2 x64 with Node.js v24.16.0, `@xberg-io/tree-sitter-language-pack` 1.27.4, and the wrapper-local `ts-pack-core-node.win32-x64-msvc.node` artifact. The runtime requirement is Node.js 22+ and PowerShell 5.1 or CMD. Windows ARM64 is outside supported scope.
 
-Windows structural overview support will be reconsidered after a specific package version and artifact pass native loading, a real parser operation, and relevant regression checks.
+On first parser use, Spekta downloads the required grammars into the writable per-user cache at `%LOCALAPPDATA%\tree-sitter-language-pack\v1.27.4\libs`. First use needs network access; cached grammars support later offline parsing. If grammar acquisition or parser analysis is unavailable, diagnostics retain raw token counts and omit compacted token counts.
 
 ## First use
 

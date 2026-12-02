@@ -12,6 +12,10 @@ import fs from "fs-extra";
 import path from "path";
 import os from "os";
 import * as fileAnalyzer from "../../utils/file-analyzer";
+import { getTokenCount } from "../../utils/read-utils";
+import { compactFile } from "../../utils/compactor";
+import { isDiagnosticCompactionUnavailable } from "../../utils/parser-capabilities";
+import { generateDiagnosticReport } from "./reporter";
 
 vi.mock("../../utils/file-analyzer", async () => {
   const actual = await vi.importActual<
@@ -149,7 +153,7 @@ describe("classifyAnalysis", () => {
     });
   });
 
-  it("keeps unavailable compaction findings raw-only", () => {
+  it("classifies unavailable analysis with raw tokens and no final counts", () => {
     const finding = classifyAnalysis(
       {
         ...analysis,
@@ -157,8 +161,7 @@ describe("classifyAnalysis", () => {
         finalTokens: undefined,
         exceedsLimit: undefined,
         excessTokens: undefined,
-        compactionWarning:
-          "Compaction analysis is unavailable on Windows; only raw token counts are reported.",
+        compactionWarning: "Compaction analysis is unavailable.",
       },
       500,
       1000,
@@ -168,7 +171,9 @@ describe("classifyAnalysis", () => {
       status: "Analysis incomplete",
       rawTokens: 1200,
     });
-    expect(finding?.compactionWarning).toMatch(/unavailable on Windows/i);
+    expect(finding?.compactionWarning).toBe(
+      "Compaction analysis is unavailable.",
+    );
     expect(finding).not.toHaveProperty("finalTokens");
     expect(finding).not.toHaveProperty("excessTokens");
   });
@@ -188,6 +193,7 @@ describe("scanTarget", () => {
     process.chdir(originalCwd);
     await fs.remove(tempDir);
     vi.restoreAllMocks();
+    vi.unstubAllEnvs();
   });
 
   it("scans single eligible file and classifies as healthy", async () => {
@@ -236,6 +242,124 @@ describe("scanTarget", () => {
     expect(result.findings[0].finalTokens).toBeGreaterThan(1000);
     expect(result.findings[0].excessTokens).toBeGreaterThan(0);
   });
+
+  it("scans successful and unavailable analyses without stopping at the unavailable file", async () => {
+    await fs.writeFile(
+      "available.ts",
+      "export function available() { return 1; }",
+    );
+    await fs.writeFile(
+      "unavailable.ts",
+      "export function unavailable() { return 2; }",
+    );
+    const availablePath = path.resolve("available.ts");
+
+    vi.spyOn(fileAnalyzer, "analyzeFile").mockImplementation((filePath) =>
+      Promise.resolve(
+        filePath === availablePath
+          ? {
+              path: filePath,
+              content: "compacted",
+              totalLines: 1,
+              rawTokens: 1200,
+              finalTokens: 900,
+              isCompacted: true,
+              exceedsLimit: false,
+              excessTokens: 0,
+            }
+          : {
+              path: filePath,
+              content: "original",
+              totalLines: 1,
+              rawTokens: 1400,
+              isCompacted: false,
+              compactionWarning: "Compaction analysis is unavailable.",
+            },
+      ),
+    );
+
+    const result = await scanTarget(".");
+
+    expect(result.scannedCount).toBe(2);
+    expect(result.errors).toHaveLength(0);
+    expect(result.findings).toHaveLength(2);
+    expect(result.findings).toContainEqual(
+      expect.objectContaining({
+        path: "available.ts",
+        status: "Optimization opportunity",
+        rawTokens: 1200,
+        finalTokens: 900,
+        excessTokens: 0,
+        isCompacted: true,
+      }),
+    );
+    expect(result.findings).toContainEqual(
+      expect.objectContaining({
+        path: "unavailable.ts",
+        status: "Analysis incomplete",
+        rawTokens: 1400,
+        compactionWarning: "Compaction analysis is unavailable.",
+      }),
+    );
+    expect(
+      result.findings.find((finding) => finding.path === "unavailable.ts"),
+    ).not.toHaveProperty("finalTokens");
+    expect(
+      result.findings.find((finding) => finding.path === "unavailable.ts"),
+    ).not.toHaveProperty("excessTokens");
+  });
+
+  it.skipIf(isDiagnosticCompactionUnavailable())(
+    "runs native compaction through scanner and report with explicit limits",
+    async () => {
+      const actualAnalyzer = await vi.importActual<
+        typeof import("../../utils/file-analyzer")
+      >("../../utils/file-analyzer");
+      vi.mocked(fileAnalyzer.analyzeFile).mockReset();
+      vi.mocked(fileAnalyzer.analyzeFile).mockImplementation(
+        actualAnalyzer.analyzeFile,
+      );
+      const content = `export function calculate() {
+  const first = 1;
+  const second = 2;
+  const third = 3;
+  const fourth = 4;
+  const fifth = 5;
+  const sixth = 6;
+  const seventh = 7;
+  return first + second + third + fourth + fifth + sixth + seventh;
+}`;
+      await fs.writeFile("fixture.ts", content);
+      const compacted = compactFile("fixture.ts", content);
+      expect(compacted.isCompacted).toBe(true);
+      const rawTokens = getTokenCount(content);
+      const finalTokens = getTokenCount(compacted.content);
+      vi.stubEnv("SPEKTA_COMPACT_THRESHOLD", "1");
+      vi.stubEnv("SPEKTA_READ_TOKEN_LIMIT", String(finalTokens - 1));
+
+      const result = await scanTarget("fixture.ts");
+      const report = generateDiagnosticReport(result, {
+        compactThreshold: 1,
+        readTokenLimit: finalTokens - 1,
+      });
+
+      expect(result.findings).toContainEqual(
+        expect.objectContaining({
+          path: "fixture.ts",
+          status: "Violation",
+          rawTokens,
+          finalTokens,
+          excessTokens: 1,
+          isCompacted: true,
+        }),
+      );
+      expect(report).toContain("- Status: Violation");
+      expect(report).toContain(`- Raw tokens: ${rawTokens}`);
+      expect(report).toContain(`- Final tokens: ${finalTokens}`);
+      expect(report).toContain("- Excess tokens: 1");
+      expect(report).toContain("- Compacted: true");
+    },
+  );
 
   it("skips binary and ignored files during directory scan without error", async () => {
     await fs.writeFile("valid.ts", "export const x = 1;");
