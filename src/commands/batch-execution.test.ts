@@ -6,6 +6,8 @@ import { PassThrough } from "node:stream";
 
 import { runExpression } from "./batch-execution";
 
+const windows = process.platform === "win32";
+
 describe("runExpression", () => {
   const directories: string[] = [];
 
@@ -23,39 +25,52 @@ describe("runExpression", () => {
 
   it("closes stdin so commands observe EOF", async () => {
     await expect(
-      runExpression("cat", { cwd: process.cwd(), env: process.env }),
+      runExpression(
+        windows ? "[Console]::Write([Console]::In.ReadToEnd())" : "cat",
+        {
+          cwd: process.cwd(),
+          env: process.env,
+        },
+      ),
     ).resolves.toEqual({
       output: "",
       exitCode: 0,
     });
   });
 
-  it("passes expressions unchanged to Bash, including redirects", async () => {
-    const cwd = createDirectory();
-    const expression = "printf 'redirected\\n' > result.txt; cat < result.txt";
+  it.skipIf(windows)(
+    "passes expressions unchanged to Bash, including redirects",
+    async () => {
+      const cwd = createDirectory();
+      const expression =
+        "printf 'redirected\\n' > result.txt; cat < result.txt";
 
-    await expect(
-      runExpression(expression, { cwd, env: process.env }),
-    ).resolves.toEqual({
-      output: "redirected\n",
-      exitCode: 0,
-    });
-    expect(readFileSync(path.join(cwd, "result.txt"), "utf8")).toBe(
-      "redirected\n",
-    );
-  });
+      await expect(
+        runExpression(expression, { cwd, env: process.env }),
+      ).resolves.toEqual({
+        output: "redirected\n",
+        exitCode: 0,
+      });
+      expect(readFileSync(path.join(cwd, "result.txt"), "utf8")).toBe(
+        "redirected\n",
+      );
+    },
+  );
 
-  it("passes a dash-prefixed expression after Bash's option separator", async () => {
-    const result = await runExpression("--help", {
-      cwd: process.cwd(),
-      env: process.env,
-    });
+  it.skipIf(windows)(
+    "passes a dash-prefixed expression after Bash's option separator",
+    async () => {
+      const result = await runExpression("--help", {
+        cwd: process.cwd(),
+        env: process.env,
+      });
 
-    expect(result.exitCode).toBe(127);
-    expect(result.output).toContain("--help: command not found");
-  });
+      expect(result.exitCode).toBe(127);
+      expect(result.output).toContain("--help: command not found");
+    },
+  );
 
-  it("starts a fresh shell for every call", async () => {
+  it.skipIf(windows)("starts a fresh Bash shell for every call", async () => {
     const options = { cwd: process.cwd(), env: process.env };
 
     await expect(
@@ -71,35 +86,71 @@ describe("runExpression", () => {
     });
   });
 
-  it("captures combined output without trimming whitespace", async () => {
-    const result = await runExpression(
-      "printf '\\342'; printf ' err\\t' >&2; printf '\\202\\254'",
-      { cwd: process.cwd(), env: process.env },
-    );
-
-    expect(result.exitCode).toBe(0);
-    expect(["€ err\t", " err\t€"]).toContain(result.output);
-  });
-
-  it("preserves the order of alternating stdout and stderr writes", async () => {
-    await expect(
-      runExpression(
-        "printf 'out 1'; sleep 0.02; printf ' err\\t' >&2; sleep 0.02; printf 'out 2 '",
+  it.skipIf(windows)(
+    "captures combined output without trimming whitespace",
+    async () => {
+      const result = await runExpression(
+        "printf '\\342'; printf ' err\\t' >&2; printf '\\202\\254'",
         { cwd: process.cwd(), env: process.env },
-      ),
-    ).resolves.toEqual({ output: "out 1 err\tout 2 ", exitCode: 0 });
-  });
+      );
+
+      expect(result.exitCode).toBe(0);
+      expect(["€ err\t", " err\t€"]).toContain(result.output);
+    },
+  );
+
+  it.skipIf(windows)(
+    "preserves the order of alternating stdout and stderr writes",
+    async () => {
+      await expect(
+        runExpression(
+          "printf 'out 1'; sleep 0.02; printf ' err\\t' >&2; sleep 0.02; printf 'out 2 '",
+          { cwd: process.cwd(), env: process.env },
+        ),
+      ).resolves.toEqual({ output: "out 1 err\tout 2 ", exitCode: 0 });
+    },
+  );
 
   it("returns nonzero shell exits without rejecting", async () => {
     await expect(
-      runExpression("printf 'failure\\n'; exit 7", {
-        cwd: process.cwd(),
-        env: process.env,
-      }),
-    ).resolves.toEqual({ output: "failure\n", exitCode: 7 });
+      runExpression(
+        windows
+          ? "[Console]::WriteLine('failure'); exit 7"
+          : "printf 'failure\\n'; exit 7",
+        {
+          cwd: process.cwd(),
+          env: process.env,
+        },
+      ),
+    ).resolves.toEqual({
+      output: windows ? "failure\r\n" : "failure\n",
+      exitCode: 7,
+    });
   });
 
-  it("rejects when Bash cannot launch", async () => {
+  it.runIf(windows)(
+    "suppresses PowerShell startup progress records",
+    async () => {
+      await expect(
+        runExpression("Write-Output first", {
+          cwd: process.cwd(),
+          env: process.env,
+        }),
+      ).resolves.toEqual({ output: "first\r\n", exitCode: 0 });
+
+      const diagnostic = await runExpression(
+        "Write-Error 'diagnostic é雪'; exit 7",
+        { cwd: process.cwd(), env: process.env },
+      );
+      expect(diagnostic.exitCode).toBe(7);
+      expect(diagnostic.output).toContain("diagnostic é雪");
+      expect(diagnostic.output).not.toContain(
+        "Preparing modules for first use",
+      );
+    },
+  );
+
+  it("rejects when the shell cannot launch", async () => {
     vi.resetModules();
     vi.doMock("execa", () => ({
       execa: vi.fn().mockRejectedValue(new Error("launch failed")),

@@ -85,9 +85,15 @@ export async function runBatch(args: string[] = []): Promise<void> {
   const results: import("./batch-report").BatchReportResult[] = [];
   let remaining = allowance;
 
+  const controller = new AbortController();
+  const { signal } = controller;
+  const interrupt = () => controller.abort();
+  process.on("SIGINT", interrupt);
+
   let reportDirectory: string | undefined;
   try {
     for (const [index, command] of expressions.entries()) {
+      signal.throwIfAborted();
       if (remaining === 0) {
         results.push({ command, skipped: "not executed" });
         process.stderr.write(
@@ -96,7 +102,7 @@ export async function runBatch(args: string[] = []): Promise<void> {
         continue;
       }
       process.stderr.write(`[${index + 1}/${expressions.length}] ${command}\n`);
-      const result = await runExpression(command, { cwd, env });
+      const result = await runExpression(command, { cwd, env, signal });
       const tokens = getTokenCount(result.output, {
         disallowedSpecial: new Set<string>(),
       });
@@ -117,11 +123,13 @@ export async function runBatch(args: string[] = []): Promise<void> {
       remaining -= tokens;
       results.push({ command, ...result });
     }
+    signal.throwIfAborted();
     const report = renderBatchReport(results);
     if (temp) {
       reportDirectory = await mkdtemp(resolve(tmpdir(), "spekta-batch-"));
       const reportPath = join(reportDirectory, "report.md");
-      await writeFile(reportPath, report, { flag: "wx", mode: 0o600 });
+      await writeFile(reportPath, report, { flag: "wx", mode: 0o600, signal });
+      signal.throwIfAborted();
       process.stdout.write(`Output: ${reportPath}\n`);
     } else {
       process.stdout.write(report);
@@ -132,9 +140,15 @@ export async function runBatch(args: string[] = []): Promise<void> {
         () => undefined,
       );
     }
+    if (signal.aborted) {
+      process.exitCode = 130;
+      return;
+    }
     process.stderr.write(
       `batch failed: ${error instanceof Error ? error.message : String(error)}\n`,
     );
     process.exitCode = 1;
+  } finally {
+    process.off("SIGINT", interrupt);
   }
 }
