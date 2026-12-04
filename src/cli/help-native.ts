@@ -9,6 +9,25 @@ const topic = (
 ): HelpTopic => ({ title, purpose, usage, sections, examples, complete: true });
 
 export const NATIVE_HELP: Record<string, HelpTopic> = {
+  batch: topic(
+    "batch — Run shell expressions",
+    "Run each supplied shell expression in order and collect the output in one Markdown report.",
+    ["spekta batch [--] COMMAND...", "spekta help batch"],
+    [
+      {
+        heading: "Expressions",
+        lines: [
+          "Pass one quoted shell expression per argument. Each expression runs in a fresh shell with the same starting directory and inherited environment.",
+          "A leading -- marks all following arguments as literal expressions. Arguments after the first expression also remain literal expressions.",
+          "Unknown options before the first expression are rejected. Use -- when the first expression begins with a dash.",
+          "Expressions run sequentially, and a nonzero child exit does not prevent later expressions from running. Progress is written to stderr and the completed Markdown report is written to stdout.",
+          "Batch runs commands with the caller's permissions and does not sandbox their side effects.",
+          "Help flags are recognized when passed alone; help-like arguments inside an expression remain literal.",
+        ],
+      },
+    ],
+    ["spekta batch 'printf first' 'printf second'", "spekta batch -- '-h'"],
+  ),
   "workspace-review": topic(
     "workspace-review — Review workspace changes",
     "Page through eligible staged, unstaged, and untracked text changes without changing the repository.",

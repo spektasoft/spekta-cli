@@ -16,6 +16,8 @@ const VALUE_OPTIONS: Record<string, readonly string[]> = {
 
 function requestsCommandHelp(topic: string, args: string[]): boolean {
   if (args.length === 1 && HELP_FLAGS.has(args[0])) return true;
+  // Batch treats help-like operands after its first expression as literal.
+  if (topic === "batch") return false;
   // write/replace consume everything after the target path as literal payload.
   if (topic === "write" || topic === "replace") return false;
   for (let index = 0; index < args.length; index++) {
