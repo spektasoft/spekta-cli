@@ -13,15 +13,17 @@ const projectRoot = path.resolve(
 let tempRoot: string;
 let entry: string;
 
-async function invokeBatch(cwd: string, args: string[]) {
+async function invokeBatch(cwd: string, args: string[], tempDir = tempRoot) {
   return execa(process.execPath, [entry, "batch", ...args], {
     cwd,
     env: {
       ...process.env,
       SPEKTA_HOME_OVERRIDE: path.join(tempRoot, "home"),
       SPEKTA_NO_EDITOR: "1",
+      TMPDIR: tempDir,
     },
     reject: false,
+    stripFinalNewline: false,
   });
 }
 
@@ -66,8 +68,9 @@ describe.skipIf(process.platform === "win32")("batch CLI", () => {
     const result = await invokeBatch(tempRoot, ["--help"]);
     expect(result.exitCode).toBe(0);
     expect(result.stdout).toContain(
-      "Usage: spekta batch [--allowance TOKENS] [--] COMMAND...",
+      "Usage: spekta batch [--temp] [--allowance TOKENS] [--] COMMAND...",
     );
+    expect(result.stdout).toContain("The caller owns cleanup");
     expect(result.stderr).toBe("");
   });
 
@@ -81,6 +84,43 @@ describe.skipIf(process.platform === "win32")("batch CLI", () => {
     expect(await fs.pathExists(marker)).toBe(false);
     expect(result.stdout).toBe("");
     expect(result.stderr).toContain("nonempty command expressions");
+  });
+
+  it("saves the same report to a unique temporary Markdown path", async () => {
+    const args = ["printf 'hello\\n'", "exit 7"];
+    const direct = await invokeBatch(tempRoot, args);
+    expect(direct.exitCode).toBe(0);
+    expect(direct.stdout).toContain("## Manifest");
+    expect(direct.stderr).toContain("[1/2]");
+
+    const paths = [];
+    for (const flags of [["--temp"], ["--allowance", "5000", "--temp"]]) {
+      const saved = await invokeBatch(tempRoot, [...flags, ...args]);
+      expect(saved.exitCode).toBe(0);
+      expect(saved.stdout).toMatch(/^Output: [^\n]+\.md\n$/);
+      expect(saved.stderr).toBe(direct.stderr);
+      const reportPath = saved.stdout.slice("Output: ".length, -1);
+      expect(path.isAbsolute(reportPath)).toBe(true);
+      expect(path.dirname(path.dirname(reportPath))).toBe(tempRoot);
+      expect(await fs.readFile(reportPath, "utf8")).toBe(direct.stdout);
+      paths.push(reportPath);
+    }
+    expect(paths[0]).not.toBe(paths[1]);
+  });
+
+  it("reports a temporary delivery failure without printing a path", async () => {
+    const missingTempDir = path.join(tempRoot, "missing-temp-dir");
+    const result = await invokeBatch(
+      tempRoot,
+      ["--temp", "printf hello"],
+      missingTempDir,
+    );
+
+    expect(result.exitCode).toBe(1);
+    expect(result.stdout).toBe("");
+    expect(result.stderr).toContain("[1/1] printf hello");
+    expect(result.stderr).toContain("batch failed:");
+    expect(await fs.pathExists(missingTempDir)).toBe(false);
   });
 
   it("runs literal expressions sequentially and publishes one report", async () => {

@@ -1,3 +1,6 @@
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
 import { runExpression } from "./batch-execution";
 import { renderBatchReport } from "./batch-report";
 import { getTokenCount } from "../utils/read-utils";
@@ -6,17 +9,23 @@ const HELP_FLAGS = new Set(["-h", "--help"]);
 const DEFAULT_ALLOWANCE = 5000;
 const MAX_ALLOWANCE = 10000;
 
-function getExpressions(
-  args: readonly string[],
-): { expressions: string[]; allowance: number } | null {
+type BatchOptions = { expressions: string[]; allowance: number; temp: boolean };
+
+function getExpressions(args: readonly string[]): BatchOptions | null {
   if (args.length === 1 && HELP_FLAGS.has(args[0])) return null;
   let allowance = DEFAULT_ALLOWANCE;
   let allowanceSeen = false;
+  let temp = false;
   let index = 0;
   while (index < args.length && args[index].startsWith("-")) {
     if (args[index] === "--") {
       index++;
       break;
+    }
+    if (args[index] === "--temp") {
+      temp = true;
+      index++;
+      continue;
     }
     if (args[index] !== "--allowance") {
       throw new Error(
@@ -49,11 +58,11 @@ function getExpressions(
   ) {
     throw new Error("batch requires one or more nonempty command expressions");
   }
-  return { expressions, allowance };
+  return { expressions, allowance, temp };
 }
 
 export async function runBatch(args: string[] = []): Promise<void> {
-  let parsed: { expressions: string[]; allowance: number } | null;
+  let parsed: BatchOptions | null;
   try {
     parsed = getExpressions(args);
   } catch (error) {
@@ -65,17 +74,18 @@ export async function runBatch(args: string[] = []): Promise<void> {
   }
   if (parsed === null) {
     process.stdout.write(
-      "batch runs ordered shell expressions and publishes a Markdown report.\nUsage: spekta batch [--allowance TOKENS] [--] COMMAND...\nDefault allowance: 5,000 tokens; maximum: 10,000. Oversized and unexecuted commands are marked skipped.\n",
+      "batch runs ordered shell expressions and publishes a Markdown report.\nUsage: spekta batch [--temp] [--allowance TOKENS] [--] COMMAND...\n--temp saves the report to a temporary file. The caller owns cleanup.\nDefault allowance: 5,000 tokens; maximum: 10,000. Oversized and unexecuted commands are marked skipped.\n",
     );
     return;
   }
 
   const cwd = process.cwd();
   const env = { ...process.env };
-  const { expressions, allowance } = parsed;
+  const { expressions, allowance, temp } = parsed;
   const results: import("./batch-report").BatchReportResult[] = [];
   let remaining = allowance;
 
+  let reportDirectory: string | undefined;
   try {
     for (const [index, command] of expressions.entries()) {
       if (remaining === 0) {
@@ -107,8 +117,21 @@ export async function runBatch(args: string[] = []): Promise<void> {
       remaining -= tokens;
       results.push({ command, ...result });
     }
-    process.stdout.write(renderBatchReport(results));
+    const report = renderBatchReport(results);
+    if (temp) {
+      reportDirectory = await mkdtemp(resolve(tmpdir(), "spekta-batch-"));
+      const reportPath = join(reportDirectory, "report.md");
+      await writeFile(reportPath, report, { flag: "wx", mode: 0o600 });
+      process.stdout.write(`Output: ${reportPath}\n`);
+    } else {
+      process.stdout.write(report);
+    }
   } catch (error) {
+    if (reportDirectory !== undefined) {
+      await rm(reportDirectory, { recursive: true, force: true }).catch(
+        () => undefined,
+      );
+    }
     process.stderr.write(
       `batch failed: ${error instanceof Error ? error.message : String(error)}\n`,
     );
