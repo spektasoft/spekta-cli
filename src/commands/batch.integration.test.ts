@@ -4,6 +4,7 @@ import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { execa } from "execa";
+import { getTokenCount } from "../utils/read-utils";
 
 const projectRoot = path.resolve(
   path.dirname(fileURLToPath(import.meta.url)),
@@ -64,7 +65,9 @@ describe.skipIf(process.platform === "win32")("batch CLI", () => {
 
     const result = await invokeBatch(tempRoot, ["--help"]);
     expect(result.exitCode).toBe(0);
-    expect(result.stdout).toContain("Usage: spekta batch [--] COMMAND...");
+    expect(result.stdout).toContain(
+      "Usage: spekta batch [--allowance TOKENS] [--] COMMAND...",
+    );
     expect(result.stderr).toBe("");
   });
 
@@ -139,5 +142,180 @@ describe.skipIf(process.platform === "win32")("batch CLI", () => {
     expect(trailingHelp.stdout).toContain("Command: --help");
     expect(trailingHelp.stdout).not.toContain("Usage: spekta batch");
     expect(trailingHelp.stderr).toContain("[2/2] --help");
+  });
+
+  it("documents the default allowance and validates explicit limits before execution", async () => {
+    const help = await invokeBatch(tempRoot, ["--help"]);
+    expect(help.stdout).toMatch(/allowance/i);
+    expect(help.stdout).toContain("5,000");
+
+    const marker = path.join(tempRoot, "invalid-allowance-side-effect");
+    for (const allowance of [undefined, "", "1.5", "0", "-1", "10001"]) {
+      const args = [
+        ...(allowance === undefined
+          ? ["--allowance"]
+          : ["--allowance", allowance]),
+        `touch ${JSON.stringify(marker)}`,
+      ];
+      const result = await invokeBatch(tempRoot, args);
+      expect(result.exitCode, `allowance ${String(allowance)}`).toBe(1);
+      expect(result.stdout).toBe("");
+      expect(await fs.pathExists(marker)).toBe(false);
+    }
+
+    const defaultFit = "a".repeat(40000);
+    expect(getTokenCount(defaultFit)).toBe(5000);
+    const defaultFitResult = await invokeBatch(tempRoot, [
+      `printf %s ${JSON.stringify(defaultFit)}`,
+    ]);
+    expect(defaultFitResult.exitCode).toBe(0);
+    expect(defaultFitResult.stdout).toContain(`\n    ${defaultFit}`);
+
+    const defaultOver = "a".repeat(40001);
+    expect(getTokenCount(defaultOver)).toBe(5001);
+    const defaultOverResult = await invokeBatch(tempRoot, [
+      `printf %s ${JSON.stringify(defaultOver)}`,
+    ]);
+    expect(defaultOverResult.exitCode).toBe(0);
+    expect(defaultOverResult.stdout).toContain("Skipped: allowance exceeded");
+    expect(defaultOverResult.stdout).not.toContain(`\n    ${defaultOver}`);
+
+    const ceilingFit = "a".repeat(80000);
+    expect(getTokenCount(ceilingFit)).toBe(10000);
+    const ceiling = await invokeBatch(tempRoot, [
+      "--allowance",
+      "10000",
+      `printf %s ${JSON.stringify(ceilingFit)}`,
+    ]);
+    expect(ceiling.exitCode).toBe(0);
+    expect(ceiling.stdout).toContain(`\n    ${ceilingFit}`);
+  }, 30000);
+
+  it("accepts exact-fit output and excludes report metadata and progress from the allowance", async () => {
+    const payload = "four token test";
+    const allowance = getTokenCount(payload);
+    const command = `printf %s ${JSON.stringify(payload)}`;
+    const result = await invokeBatch(tempRoot, [
+      "--allowance",
+      String(allowance),
+      command,
+    ]);
+
+    expect(result.exitCode).toBe(0);
+    expect(result.stdout).toContain("## Manifest");
+    expect(result.stdout).toContain("## Result 1");
+    expect(result.stdout).toContain(`    ${payload}`);
+    expect(result.stderr).toContain(`[1/1] ${command}`);
+  });
+
+  it("withholds combined stdout and stderr after an accepted result and stops later commands", async () => {
+    const executedMarker = path.join(tempRoot, "oversized-command-ran");
+    const laterMarker = path.join(tempRoot, "after-exceeded-budget");
+    const acceptedOutput = "prefix";
+    const remaining = 15;
+    const stdoutOutput = "A".repeat(60);
+    const stderrOutput = "B".repeat(60);
+    expect(getTokenCount(stdoutOutput)).toBeLessThanOrEqual(remaining);
+    expect(getTokenCount(stderrOutput)).toBeLessThanOrEqual(remaining);
+    expect(getTokenCount(stdoutOutput + stderrOutput)).toBeGreaterThan(
+      remaining,
+    );
+    expect(getTokenCount(stderrOutput + stdoutOutput)).toBeGreaterThan(
+      remaining,
+    );
+    const allowance = getTokenCount(acceptedOutput) + remaining;
+    const oversized = `printf %s ${JSON.stringify(stdoutOutput)}; printf %s ${JSON.stringify(stderrOutput)} >&2; touch ${JSON.stringify(executedMarker)}; exit 9`;
+    const later = `touch ${JSON.stringify(laterMarker)}`;
+    const result = await invokeBatch(tempRoot, [
+      "--allowance",
+      String(allowance),
+      `printf %s ${JSON.stringify(acceptedOutput)}`,
+      oversized,
+      later,
+    ]);
+
+    expect(result.exitCode).toBe(0);
+    expect(result.stdout).toContain(
+      `- Result 2 (Skipped: allowance exceeded): ${oversized}`,
+    );
+    expect(result.stdout).toContain(
+      `- Result 3 (Skipped: not executed): ${later}`,
+    );
+    expect(result.stdout).toContain(`    ${acceptedOutput}`);
+    expect(result.stdout).not.toContain(`    ${stdoutOutput}`);
+    expect(result.stdout).not.toContain(`    ${stderrOutput}`);
+    expect(result.stdout).not.toContain("\n\n## Result 2\n");
+    expect(result.stdout).not.toContain("\n\n## Result 3\n");
+    expect(result.stderr).toContain("Skipped: allowance exceeded");
+    expect(result.stderr).toContain("Skipped: not executed");
+    expect(await fs.pathExists(executedMarker)).toBe(true);
+    expect(await fs.pathExists(laterMarker)).toBe(false);
+  });
+
+  it("counts literal tokenizer special-token spellings as ordinary child output", async () => {
+    const literal = "<|endoftext|>";
+    expect(
+      getTokenCount(literal, { disallowedSpecial: new Set<string>() }),
+    ).toBe(7);
+    const tooSmall = await invokeBatch(tempRoot, [
+      "--allowance",
+      "6",
+      `printf %s ${JSON.stringify(literal)}`,
+    ]);
+
+    expect(tooSmall.exitCode).toBe(0);
+    expect(tooSmall.stdout).toContain("Skipped: allowance exceeded");
+    expect(tooSmall.stdout).not.toContain(`\n    ${literal}`);
+
+    const allowance =
+      getTokenCount(literal, { disallowedSpecial: new Set<string>() }) +
+      getTokenCount("later") +
+      1;
+    const result = await invokeBatch(tempRoot, [
+      "--allowance",
+      String(allowance),
+      `printf %s ${JSON.stringify(literal)}`,
+      "printf later",
+    ]);
+
+    expect(result.exitCode).toBe(0);
+    expect(result.stdout).toContain(`    ${literal}`);
+    expect(result.stdout).toContain("## Result 2");
+    expect(result.stdout).toContain("    later");
+  });
+
+  it("stops after exact fit, accepts empty output at a positive allowance, and charges failed-child output", async () => {
+    const zeroRemainingMarker = path.join(tempRoot, "zero-budget-next-command");
+    const exact = "printf %s 'four token test'";
+    const exactResult = await invokeBatch(tempRoot, [
+      "--allowance",
+      String(getTokenCount("four token test")),
+      exact,
+      `touch ${JSON.stringify(zeroRemainingMarker)}`,
+    ]);
+    expect(exactResult.exitCode).toBe(0);
+    expect(exactResult.stdout).toContain("Skipped: not executed");
+    expect(await fs.pathExists(zeroRemainingMarker)).toBe(false);
+
+    const emptyMarker = path.join(tempRoot, "after-empty-output");
+    const emptyResult = await invokeBatch(tempRoot, [
+      "--allowance",
+      "1",
+      ":",
+      `touch ${JSON.stringify(emptyMarker)}`,
+    ]);
+    expect(emptyResult.exitCode).toBe(0);
+    expect(emptyResult.stdout).toContain("## Result 2");
+    expect(await fs.pathExists(emptyMarker)).toBe(true);
+
+    const failure = "printf %s 'failure output'; exit 9";
+    const failedResult = await invokeBatch(tempRoot, [
+      "--allowance",
+      String(getTokenCount("failure output")),
+      failure,
+    ]);
+    expect(failedResult.exitCode).toBe(0);
+    expect(failedResult.stdout).toContain("Exit: 9");
+    expect(failedResult.stdout).toContain("    failure output");
   });
 });

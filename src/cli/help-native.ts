@@ -12,7 +12,7 @@ export const NATIVE_HELP: Record<string, HelpTopic> = {
   batch: topic(
     "batch — Run shell expressions",
     "Run each supplied shell expression in order and collect the output in one Markdown report.",
-    ["spekta batch [--] COMMAND...", "spekta help batch"],
+    ["spekta batch [--allowance TOKENS] [--] COMMAND...", "spekta help batch"],
     [
       {
         heading: "Expressions",
@@ -21,6 +21,7 @@ export const NATIVE_HELP: Record<string, HelpTopic> = {
           "A leading -- marks all following arguments as literal expressions. Arguments after the first expression also remain literal expressions.",
           "Unknown options before the first expression are rejected. Use -- when the first expression begins with a dash.",
           "Expressions run sequentially, and a nonzero child exit does not prevent later expressions from running. Progress is written to stderr and the completed Markdown report is written to stdout.",
+          "--allowance TOKENS sets a first-come output budget for combined captured command text before report formatting. The default is 5,000 tokens; values from 1 through 10,000 are accepted. Commands that exceed the remaining budget finish but their output is withheld and marked Skipped: allowance exceeded; later commands are marked Skipped: not executed. No command runs after the remaining budget reaches zero.",
           "Batch runs commands with the caller's permissions and does not sandbox their side effects.",
           "Help flags are recognized when passed alone; help-like arguments inside an expression remain literal.",
         ],

@@ -1,7 +1,8 @@
 export interface BatchReportResult {
   command: string;
-  output: string;
-  exitCode: number;
+  output?: string;
+  exitCode?: number;
+  skipped?: "allowance exceeded" | "not executed";
 }
 
 function indentOutput(output: string): string {
@@ -34,22 +35,25 @@ export function renderBatchReport(
   const manifest = [
     "## Manifest",
     ...results.map(
-      ({ command, exitCode }, index) =>
-        `- Result ${index + 1} (Exit: ${exitCode}):${/(\r\n|\r|\n)/.test(command) ? `\n\n${indentLines(command, "      ")}` : ` ${command}`}`,
+      ({ command, exitCode, skipped }, index) =>
+        `- Result ${index + 1} (${skipped ? `Skipped: ${skipped}` : `Exit: ${exitCode}`}):${/(\r\n|\r|\n)/.test(command) ? `\n\n${indentLines(command, "      ")}` : ` ${command}`}`,
     ),
   ].join("\n");
 
-  const sections = results.map(({ command, output, exitCode }, index) => {
-    const body = indentOutput(output);
-    return [
-      `## Result ${index + 1}`,
-      renderCommandLabel("Command", command),
-      "",
-      body,
-      "",
-      `Exit: ${exitCode}`,
-    ].join("\n");
-  });
+  const sections = results.flatMap(
+    ({ command, output, exitCode, skipped }, index) => {
+      if (skipped) return [];
+      const body = indentOutput(output ?? "");
+      return [
+        `## Result ${index + 1}`,
+        renderCommandLabel("Command", command),
+        "",
+        body,
+        "",
+        `Exit: ${exitCode}`,
+      ].join("\n");
+    },
+  );
 
   return [manifest, ...sections].join("\n\n");
 }

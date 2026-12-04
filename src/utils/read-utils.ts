@@ -135,8 +135,11 @@ export const getFileLines = async (
   return { lines, total: currentLine };
 };
 
-export const getTokenCount = (text: string): number => {
-  return encode(text).length;
+export const getTokenCount = (
+  text: string,
+  options?: Parameters<typeof encode>[1],
+): number => {
+  return encode(text, options).length;
 };
 
 /**
