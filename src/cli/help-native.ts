@@ -9,6 +9,37 @@ const topic = (
 ): HelpTopic => ({ title, purpose, usage, sections, examples, complete: true });
 
 export const NATIVE_HELP: Record<string, HelpTopic> = {
+  batch: topic(
+    "batch — Run shell expressions",
+    "Run each supplied shell expression in order and collect the output in one Markdown report.",
+    [
+      "spekta batch [--temp] [--allowance TOKENS] [--] COMMAND...",
+      "spekta help batch",
+    ],
+    [
+      {
+        heading: "Expressions",
+        lines: [
+          "Pass one quoted shell expression per argument. Linux runs Bash; Windows runs PowerShell. Expressions are platform-specific and are not translated between shells.",
+          "Each expression runs sequentially in a fresh shell with the original working directory and inherited environment. Shell-local changes do not carry over, but filesystem and other external side effects remain visible. Child stdin is closed; explicit input redirection and pipelines can still provide input.",
+          "A leading -- ends option parsing; use it when the first expression begins with a dash. After the first expression, arguments are literal expressions. Unknown options before the first expression are rejected. At least one nonempty expression is required.",
+          "Nonzero child exits are recorded and do not stop later expressions. Progress is written to stderr. The report begins with a numbered manifest, then has one result section for each accepted command. It records exit codes and distinguishes commands skipped after execution for allowance exceeded from commands skipped without execution.",
+          "--temp saves the report in a unique directory under the OS temporary directory and prints only Output: plus the absolute report path to stdout. The file remains after success; the caller owns cleanup of the file and directory.",
+          "--allowance TOKENS sets the Batch output budget for combined captured stdout and stderr, counted before report formatting. The default is 5,000 tokens; accepted values are integers from 1 through 10,000. A result that fits exactly is included. If a result exceeds the remaining budget, it finishes but its entire output is withheld and later commands do not run. Commands are also skipped without execution when no allowance remains. The final report can exceed the allowance because commands, metadata, and formatting are not counted.",
+          "Output is captured in memory. The allowance does not limit runtime, memory use, other process resources, or total report size; large or nonterminating output is the caller's responsibility.",
+          "Commands run with the caller's permissions, may read or change state, and can have side effects. Batch adds no security boundary and is not a sandbox; callers remain responsible for command security. Nested Spekta commands keep their own policies.",
+          "A delivered report exits 0, including when child commands fail or the budget stops execution. Invalid arguments and aggregator failures exit 1. Ctrl+C terminates the active child process tree, publishes no partial report, and exits 130.",
+          "Run spekta batch --help, spekta batch -h, or spekta help batch for this topic. A help flag passed alone shows help; help-like text inside an expression remains literal.",
+        ],
+      },
+    ],
+    [
+      "spekta batch 'printf first' 'printf second'",
+      "spekta batch --allowance 1200 'git status --short' 'npm test -- --run'",
+      "spekta batch --temp --allowance 2500 'Get-ChildItem | Select-Object -First 5'",
+      "spekta batch -- '-h'",
+    ],
+  ),
   "workspace-review": topic(
     "workspace-review — Review workspace changes",
     "Page through eligible staged, unstaged, and untracked text changes without changing the repository.",

@@ -29,6 +29,7 @@ import {
   runCodexStatus,
   runCodexUninstall,
 } from "../commands/codex-setup";
+import { runBatch } from "../commands/batch";
 
 export interface CommandDefinition {
   name: string;
@@ -37,6 +38,11 @@ export interface CommandDefinition {
 }
 
 export const COMMANDS: Record<string, CommandDefinition> = {
+  batch: {
+    name: "Run Shell Expressions",
+    run: runBatch,
+    hidden: true,
+  },
   commit: {
     name: "Generate Commit Message",
     run: runCommit,
