@@ -49,6 +49,39 @@ Use `spekta --help` for the command list and `spekta <command> --help` or `spekt
 
 `spekta rg` reports one positional outcome per requested root. Unavailable roots are identified by position without disclosing their names, and requested scope remains incomplete even when the eligible roots have no matches. If the response budget is exceeded, Spekta cancels the search and withholds every match. Reduce the requested roots or narrow the search with a pattern, path, or glob; you can also increase `--allowance` within the configured ceiling.
 
+### Run a terminal batch
+
+Use `spekta batch` to run quoted shell expressions sequentially and collect their combined output into one Markdown report. On Linux, each expression runs in a fresh Bash shell; on Windows, it runs in a fresh PowerShell shell. Shell-local changes such as `cd` and variable assignments do not carry into the next expression, while filesystem side effects remain. Commands run with your permissions, so review arbitrary expressions for security and side effects; batch is not a sandbox.
+
+The default report is written to stdout, with progress on stderr. For example, in Bash:
+
+```bash
+spekta batch 'git status --short' 'git diff --stat'
+```
+
+Add `--temp` to save the report to a unique Markdown file in the OS temporary directory. Stdout then contains only its absolute path; the caller owns cleanup:
+
+```bash
+report_notice=$(spekta batch --temp 'git status --short' 'git diff --stat')
+report_path=${report_notice#Output: }
+cat "$report_path"
+rm "$report_path"
+rmdir "$(dirname "$report_path")"
+```
+
+In PowerShell, quote each expression as a separate argument and use the Windows shim when needed:
+
+```powershell
+spekta.cmd batch 'Get-Location' 'git status --short'
+$notice = spekta.cmd batch --temp 'Get-Location' 'git status --short'
+$reportPath = $notice -replace '^Output: ', ''
+Get-Content -Raw $reportPath
+Remove-Item $reportPath
+Remove-Item (Split-Path $reportPath)
+```
+
+The Batch output budget defaults to 5,000 tokens and accepts 1–10,000. It counts captured command text before report formatting, not the complete report or process resource use; large or unending output can consume substantial memory or time. A result that fits exactly is included. An oversized result is withheld in full after its command finishes, marked `Skipped: allowance exceeded`, and stops later execution. If no allowance remains before a command, it is marked `Skipped: not executed`; the report distinguishes whether a skipped command ran. Ctrl+C stops the active command tree, publishes no partial report, and exits 130. See [Agent command and recovery reference](guides/agent-reference.md) and `spekta help batch` for the full contract.
+
 ## Set up Codex
 
 Spekta's Codex hook can route supported shell inspection requests through Spekta's workspace policies. Preview the proposed changes first, then apply them if they look right:

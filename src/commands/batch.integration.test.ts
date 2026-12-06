@@ -82,14 +82,20 @@ describe("batch CLI", () => {
     const rootHelp = await invoke(tempRoot, ["--help"]);
     expect(rootHelp.exitCode).toBe(0);
     expect(rootHelp.stdout).toMatch(/batch\s+Run Shell Expressions/);
+    expect(rootHelp.stdout).toContain("Batch quick start:");
+    expect(rootHelp.stdout).toContain("exits 130");
 
     const result = await invokeBatch(tempRoot, ["--help"]);
     expect(result.exitCode).toBe(0);
     expect(result.stdout).toContain(
       "Usage: spekta batch [--temp] [--allowance TOKENS] [--] COMMAND...",
     );
-    expect(result.stdout).toContain("The caller owns cleanup");
+    expect(result.stdout).toContain("caller owns cleanup of the file and directory");
     expect(result.stderr).toBe("");
+    expect(result.stdout).toContain("Bash; Windows runs PowerShell");
+    expect(result.stdout).toContain("The default is 5,000 tokens");
+    expect(result.stdout).toContain("exits 130");
+    expect(result.stdout).toContain("Get-ChildItem | Select-Object -First 5");
   });
 });
 
@@ -126,6 +132,31 @@ describe.skipIf(windows)("Bash batch CLI", () => {
       paths.push(reportPath);
     }
     expect(paths[0]).not.toBe(paths[1]);
+  });
+
+  it("saves a budget-stopped report when --temp and --allowance are combined", async () => {
+    const discarded = "DISCARDED_BATCH_OUTPUT";
+    const laterMarker = path.join(tempRoot, "after-temp-budget-stop");
+    const saved = await invokeBatch(tempRoot, [
+      "--temp",
+      "--allowance",
+      "1",
+      `printf %s ${JSON.stringify(discarded)}`,
+      `touch ${JSON.stringify(laterMarker)}`,
+    ]);
+
+    expect(saved.exitCode).toBe(0);
+    expect(saved.stdout).toMatch(/^Output: [^\n]+\.md\n$/);
+    expect(saved.stderr).toContain("Skipped: allowance exceeded");
+    expect(saved.stderr).toContain("Skipped: not executed");
+    expect(await fs.pathExists(laterMarker)).toBe(false);
+
+    const reportPath = saved.stdout.slice("Output: ".length, -1);
+    const report = await fs.readFile(reportPath, "utf8");
+    expect(report).toContain("Skipped: allowance exceeded");
+    expect(report).toContain("Skipped: not executed");
+    expect(report).not.toContain("\n\n## Result 1\n");
+    expect(report).not.toContain(`    ${discarded}`);
   });
 
   it("reports a temporary delivery failure without printing a path", async () => {

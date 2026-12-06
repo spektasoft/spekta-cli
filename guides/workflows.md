@@ -2,6 +2,44 @@
 
 Related guides: [README](../README.md) · [Workspace inspection](inspection.md) · [Runtime and configuration](configuration.md) · [Codex setup](codex-setup.md)
 
+## Run a terminal batch
+
+`batch` replaces generated shell wrappers when you need to run several commands and collect their output. Pass one quoted shell expression per argument. Expressions run sequentially in fresh shells: `cd` and variable assignments do not carry to the next expression, but changes made to files or other external state remain visible. Linux uses Bash; Windows uses PowerShell. Use quoting for the active shell, since an expression is not portable automatically between platforms.
+
+The default report is written to stdout; progress is written to stderr. For example, in Bash:
+
+```bash
+spekta batch 'git status --short' 'git diff --stat'
+```
+
+In PowerShell, quote each expression separately; invoke the Windows shim if needed:
+
+```powershell
+spekta.cmd batch 'Get-Location' 'git status --short'
+```
+
+Use `--temp` to write the same report to a unique `.md` file under the operating system's temporary directory. Stdout then prints only `Output: ABSOLUTE_PATH`. The caller owns cleanup of both the file and its unique directory:
+
+```bash
+notice=$(spekta batch --temp 'git status --short' 'git diff --stat')
+report_path=${notice#Output: }
+cat "$report_path"
+rm "$report_path"
+rmdir "$(dirname "$report_path")"
+```
+
+```powershell
+$notice = spekta.cmd batch --temp 'Get-Location' 'git status --short'
+$reportPath = $notice -replace '^Output: ', ''
+Get-Content -Raw $reportPath
+Remove-Item $reportPath
+Remove-Item (Split-Path $reportPath)
+```
+
+The optional `--allowance TOKENS` sets a separate Batch output budget: it defaults to 5,000 and accepts 1–10,000. It counts captured command text before report formatting, so it does not limit the complete report size or the commands' resource use. Commands run with the caller's permissions and may have side effects; batch is not a sandbox. Output is held in memory until a command finishes, so choose finite commands with reasonable output.
+
+Each completed command's output is included whole if it fits the remaining budget, including an exact fit. If it is too large, the command still finishes but its output is withheld in full and marked `Skipped: allowance exceeded`; later expressions are not run. When no allowance remains before an expression, it is marked `Skipped: not executed`. This distinguishes a command that ran from one that did not. Child exit codes appear in the report, and ordinary child failures do not stop the batch. Ctrl+C terminates the active command tree, emits no partial report, and exits 130.
+
 ## Prompt templates and Nunjucks
 
 Spekta features a dynamic Nunjucks-based prompt template system located in `templates/prompts/` (or directly in the asset root) and user home directory `~/.spekta/prompts/`.

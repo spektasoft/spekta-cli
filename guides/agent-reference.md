@@ -13,6 +13,7 @@ Use Spekta for supported operations on workspace files. It applies workspace eli
 | List entries in directories               | `spekta ls src docs`                                              | Immediate eligible entries                                                                 |
 | Discover paths under roots                | `spekta find src test -type f -name '*.ts'`                       | Eligible paths matching supported predicates                                               |
 | Search multiple roots                     | `spekta rg -e 'TODO' -e 'FIXME' src docs`                         | Eligible matches with an outcome for each requested root                                   |
+| Run ordered terminal commands              | `spekta batch 'git status --short' 'git diff --stat'`             | One Markdown report with an outcome for each command; accepted results include output and exit code |
 | Inspect repository changes                | `spekta git status --short` · `spekta git diff -- src/file.ts`    | Supported, filtered Git inspection                                                         |
 | Identify the configured build and budgets | `spekta status --global --codex`                                  | Executable/build identity, hook routing, component states, and effective operation budgets |
 
@@ -42,6 +43,46 @@ Search overflow cancels the search and withholds every match. Narrow roots, patt
 Search has a 30-second default deadline; `--deadline-ms MS` sets a request deadline, and caller cancellation also stops the search. Long searches report bounded phase/heartbeat progress; MCP sends progress only when the caller supplied a progress token. `--profile` adds aggregate preparation and search timings when the response allowance has room; timing is suppressed for denied or partial scopes. An incomplete or cancelled search is not a complete negative result.
 
 For discovery overflow, narrow roots or predicates; split a metadata-heavy root batch. `ls` has no pagination. For Git overflow, narrow the operation or paths. A Git response shows only eligible paths. `status` can include eligible untracked files, but native ignored untracked files do not appear. `diff` is a tracked comparison and omits new untracked content, so an empty diff does not establish that the workspace is unchanged.
+
+## Run a terminal batch
+
+Use `spekta batch [--temp] [--allowance TOKENS] [--] COMMAND...` to run one or more nonempty shell expressions in request order. Options go before the first expression; use `--` when the first expression starts with a dash. Help is available with `spekta help batch` or `spekta batch --help`.
+
+Each argument is one complete expression, interpreted by Bash on Linux and PowerShell on Windows. Quote at the outer shell so each expression reaches Spekta as one argument. For example, in Bash:
+
+```bash
+spekta batch 'printf "status\n"; git status --short' 'git diff --stat'
+```
+
+In PowerShell, pass expressions as separate single-quoted arguments; use `spekta.cmd` if the PowerShell script shim is blocked:
+
+```powershell
+spekta.cmd batch 'Write-Output "status"; git status --short' 'git diff --stat'
+```
+
+By default, the final Markdown report goes to stdout and progress goes to stderr. To retain it as a temporary file, capture the `Output:` notice and remove the report and its containing unique directory when finished:
+
+```bash
+notice=$(spekta batch --temp --allowance 7000 'git status --short' 'git diff')
+report_path=${notice#Output: }
+cat "$report_path"
+rm "$report_path"
+rmdir "$(dirname "$report_path")"
+```
+
+```powershell
+$notice = spekta.cmd batch --temp --allowance 7000 'Get-Location' 'git status --short'
+$reportPath = $notice -replace '^Output: ', ''
+Get-Content -Raw $reportPath
+Remove-Item $reportPath
+Remove-Item (Split-Path $reportPath)
+```
+
+The default Batch output budget is 5,000 tokens; `--allowance` accepts an integer from 1 through 10,000. This is separate from the Response budget used by protected Spekta operations. Batch charges only captured stdout and stderr text before report formatting, so the total Markdown report can be larger than the allowance. Commands run one at a time in fresh shells with the original working directory and inherited environment: shell variables and directory changes do not persist, but filesystem changes and other external side effects do.
+
+The budget does not cap process time, memory, or other resource use. Output is captured in memory until each command completes, so callers remain responsible for finite commands and reasonable output sizes. Expressions run with the caller's permissions and can have arbitrary side effects; batch is not a sandbox and does not add workspace restrictions. Review commands accordingly.
+
+An accepted result uses its full captured output when its token count fits the remaining allowance, including an exact fit. If it exceeds the allowance, the command finishes but the entire result is withheld and its manifest entry says `Skipped: allowance exceeded`; subsequent commands do not run. Once the remaining allowance is zero, remaining expressions are not executed and say `Skipped: not executed`. The former command ran and may have had side effects; the latter did not run. Child failures are recorded with their exit codes and do not stop later commands. A successful report delivery exits 0 even with child failures or a budget stop; invalid input or aggregation failure exits 1. Ctrl+C terminates the active child tree, publishes no partial report, and exits 130.
 
 ## Workspace routing and RTK
 
